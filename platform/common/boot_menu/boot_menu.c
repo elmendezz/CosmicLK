@@ -273,7 +273,7 @@ void boot_menu_select(void)
 	int x = 0, y = 0, touching;
 	int i;
 
-	dprintf(INFO, "\n[BOOTMENU] CosmicLK 2.0 boot menu\n");
+	dprintf(INFO, "\n[BOOTMENU] CosmicLK V1.1 boot menu\n");
 
 	mt_set_serial_num();
 

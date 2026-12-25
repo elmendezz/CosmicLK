@@ -89,7 +89,7 @@ La detección de RTC/WDT, BCB y la ventana de teclas se realiza antes de llegar 
 
 `platform/common/boot_menu/boot_menu.c` implementa el menú gráfico de arranque:
 
-- **Cabecera y crédito:** marca CosmicLK con versión `2.0` y crédito exacto `Developed by Puszek/elmendezz`; tema visual persistente.
+- **Cabecera y crédito:** marca CosmicLK con versión `V1.1` y crédito exacto `Developed by Puszek/elmendezz`; tema visual persistente.
 - **Dock:** `CosmicOS`, `Pac-Man`, `Lock` y `Power`.
 - **Tarjetas de arranque:** la tarjeta `Boot to System` está preseleccionada (índice 1). El comportamiento táctil es:
   - si la tarjeta tocada ya está seleccionada, un solo tap confirma;

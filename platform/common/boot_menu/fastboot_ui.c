@@ -714,7 +714,8 @@ static int fb_xfer_can_paint(void)
 {
 	ulong now = get_timer(0);
 
-	if (g_xfer_last_paint && (now - g_xfer_last_paint) < 80u)
+	/* 90 Hz (1000 / 90 = 11.1 ms) for a smooth transfer animation. */
+	if (g_xfer_last_paint && (now - g_xfer_last_paint) < 11u)
 		return 0;
 	g_xfer_last_paint = now ? now : 1u;
 	return 1;
