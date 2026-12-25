@@ -29,10 +29,13 @@ static void util_frame_bg(const char *title, struct nova_rect *back_btn, int tou
 	back_btn->h = 56;
 	gfx_draw_glass_panel(back_btn, 18, 175, 0);
 	gfx_draw_icon(ICON_BACK, back_btn->x + 28, back_btn->y + back_btn->h / 2, 22, t->accent);
-	gfx_draw_text(back_btn->x + 48, back_btn->y + 12, 2, 0xFFFFFF, "BACK");
+	gfx_draw_text_fit_left(back_btn->x + 48, back_btn->y + back_btn->h / 2,
+			      back_btn->x + back_btn->w - 8 - (back_btn->x + 48),
+			      2, 0xFFFFFF, "BACK");
 
-	gfx_draw_text_shadow(gfx_width() / 2 - gfx_text_width(3, title) / 2 + 44,
-			     hy + 5, 3, 0xFFFFFF, title);
+	gfx_draw_text_fit_center(gfx_width() / 2, hy + 5,
+				 gfx_width() - 2 * (back_btn->x + back_btn->w + 12),
+				 3, 0xFFFFFF, 1, title);
 }
 
 static int util_back(int ev, int x, int y, const struct nova_rect *back_btn)

@@ -15,6 +15,7 @@
 
 extern int get_bat_volt(int times);
 extern kal_bool pmic_chrdet_status(void);
+extern int pmic_get_chip_temp_c(void);
 
 struct launcher_app {
 	const char *name;
@@ -24,11 +25,19 @@ struct launcher_app {
 	void (*run)(int touch_ok);
 };
 
-static const struct launcher_app g_apps[12] = {
+#if NOVALK_DEBUG
+#define GRID_APPS	12
+#else
+#define GRID_APPS	10
+#endif
+
+static const struct launcher_app g_apps[GRID_APPS] = {
 	{ "Info",     ICON_INFO,     0x2563EB, 0x06B6D4, nova_app_info },
 	{ "Storage",  ICON_STORAGE,  0xF59E0B, 0xEA580C, nova_app_storage },
+#if NOVALK_DEBUG
 	{ "Logs",     ICON_LOGS,     0x1E293B, 0x0F766E, nova_app_logs },
 	{ "Wi-Fi",    ICON_WIFI,     0x0284C7, 0x2563EB, nova_app_wifi },
+#endif
 	{ "Clock",    ICON_CLOCK,    0x4F46E5, 0x1E1B4B, nova_app_clock },
 	{ "Calc",     ICON_CALC,     0x475569, 0x1E293B, nova_app_calc },
 	{ "Paint",    ICON_PAINT,    0xEC4899, 0xF97316, nova_app_paint },
@@ -54,7 +63,6 @@ static const struct dock_app g_dock[4] = {
 };
 
 #define GRID_COLS	4
-#define GRID_APPS	12
 
 static int W, H;
 static struct nova_rect g_hero_r;
@@ -183,10 +191,17 @@ static void launcher_draw_all(int touch_ok, int android_armed, int pressed_grid,
 			      int pressed_dock)
 {
 	const struct nova_theme *t = gfx_theme();
+	char title[24];
+	int tc;
 	int i;
 
 	gfx_draw_wallpaper();
-	gfx_draw_status_bar("COSMIC OS", touch_ok);
+	tc = pmic_get_chip_temp_c();
+	if (tc >= -40 && tc <= 150)
+		snprintf(title, sizeof(title), "CPU %d\260", tc);
+	else
+		title[0] = '\0';
+	gfx_draw_status_bar_ex(NULL, touch_ok, title[0] ? title : NULL);
 
 	draw_hero_widget();
 	draw_quick_bar();
@@ -307,7 +322,6 @@ int novalk_os_run_ex(int touch_ok)
 						nova_haptic_tick();
 						launcher_draw_all(touch_ok, 0, -1, i);
 						gfx_present();
-						mdelay(35);
 						nova_app_settings(touch_ok);
 						launcher_layout();
 						nova_input_init(&in, touch_ok);
@@ -330,7 +344,6 @@ int novalk_os_run_ex(int touch_ok)
 						nova_haptic_tick();
 						launcher_draw_all(touch_ok, 0, -1, i);
 						gfx_present();
-						mdelay(35);
 						req = nova_app_power(touch_ok);
 						if (req >= 0) {
 							gfx_shutdown();
@@ -355,7 +368,6 @@ int novalk_os_run_ex(int touch_ok)
 					nova_haptic_tick();
 					launcher_draw_all(touch_ok, 0, i, -1);
 					gfx_present();
-					mdelay(35);
 
 					g_apps[i].run(touch_ok);
 

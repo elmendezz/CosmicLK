@@ -65,11 +65,20 @@ const struct nova_theme *gfx_theme(void);
 const struct nova_theme *gfx_theme_by_id(int id);
 void gfx_set_theme(int id);
 int  gfx_get_theme_id(void);
+void gfx_set_language(int lang);
+int  gfx_get_language(void);
+const char *nova_tr(const char *s);
 
 void gfx_mark_dirty(int y0, int y1);
 void gfx_present(void);
 void gfx_present_full(void);
+void gfx_set_direct(int on);
+void gfx_sync_shadow(void);
 void gfx_transition_slide(int dir);
+void gfx_set_clip_y(int y0, int y1);
+void gfx_save_rect(int x, int y, int w, int h, u32 *buf);
+void gfx_restore_rect(int x, int y, int w, int h, const u32 *buf);
+void gfx_restore_rect_stride(int x, int y, int w, int h, const u32 *buf, int stride);
 
 u32  gfx_blend_color(u32 dst, u32 src, u8 alpha);
 u32  gfx_lerp_color(u32 a, u32 b, int num, int den);
@@ -103,6 +112,10 @@ void gfx_draw_text_shadow(int x, int y, int scale, u32 fg, const char *s);
 void gfx_draw_text_center(int cx, int y, int scale, u32 fg, const char *s);
 void gfx_draw_text_right(int rx, int y, int scale, u32 fg, const char *s);
 void gfx_draw_text_clip(int x, int y, int max_w, int scale, u32 fg, const char *s);
+void gfx_draw_text_fit_center(int cx, int y, int max_w, int scale, u32 fg,
+			      int shadow, const char *s);
+void gfx_draw_text_fit_left(int x, int cy, int max_w, int scale, u32 fg,
+			    const char *s);
 
 void gfx_draw_card(const struct nova_rect *r, int radius, int selected, int pressed);
 void gfx_draw_star_accent(int cx, int cy, int r, u32 color);void gfx_draw_button(const struct nova_rect *r, const char *label, int scale,
@@ -117,6 +130,7 @@ int  gfx_status_bar_offset(void);
 void gfx_set_status_bar_offset(int off);
 int  gfx_status_bar_h(void);
 void gfx_draw_status_bar(const char *title, int touch_ok);
+void gfx_draw_status_bar_ex(const char *title, int touch_ok, const char *clk_override);
 void gfx_draw_app_header(const char *title, struct nova_rect *back_btn, int touch_ok);
 
 int  gfx_sin60(int idx);

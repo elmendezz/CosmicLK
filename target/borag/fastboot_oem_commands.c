@@ -167,6 +167,7 @@ static void cmd_oem_novalk_battery(const char *arg, void *data, unsigned sz)
 	fastboot_okay("");
 }
 
+#if NOVALK_DEBUG
 #ifdef MTK_TPD_SUPPORT
 static void cmd_oem_touch_debug(const char *arg, void *data, unsigned sz)
 {
@@ -606,6 +607,7 @@ static void cmd_oem_touch_para(const char *arg, void *data, unsigned sz)
 	fastboot_fail("usage: touch-para [r reg len | w reg bytes | cmd val]");
 }
 #endif
+#endif
 
 static void cmd_oem_lcm_info(const char *arg, void *data, unsigned sz)
 {
@@ -629,6 +631,7 @@ static void cmd_oem_lcm_info(const char *arg, void *data, unsigned sz)
 	fastboot_okay("");
 }
 
+#if NOVALK_DEBUG
 static void cmd_oem_cat(const char *arg, void *data, unsigned sz)
 {
 	fastboot_info(" /\\_/\\");
@@ -637,6 +640,7 @@ static void cmd_oem_cat(const char *arg, void *data, unsigned sz)
 	novalk_fastboot_ui_cat();
 	fastboot_okay("");
 }
+#endif
 
 static void cmd_oem_novalk_backlight(const char *arg, void *data, unsigned sz)
 {
@@ -681,9 +685,48 @@ static void cmd_oem_novalk_reboot_menu(const char *arg, void *data, unsigned sz)
 	mtk_arch_reset(1);
 }
 
+#if NOVALK_DEBUG
 #ifdef MTK_TPD_SUPPORT
 extern void fastboot_touch_wizard(void);
 extern void fastboot_touch_range_ui(const char *arg);
+#endif
+
+#define CONSYS_LINES 24
+#define CONSYS_LINE_LEN 46
+extern int novalk_consys_probe(char (*lines)[CONSYS_LINE_LEN], int max, int *count);
+extern int novalk_consys_stage2(char (*lines)[CONSYS_LINE_LEN], int max, int *count);
+extern int novalk_consys_stage3(char (*lines)[CONSYS_LINE_LEN], int max, int *count);
+extern int novalk_consys_stage4(char (*lines)[CONSYS_LINE_LEN], int max, int *count);
+
+static void cmd_oem_consys(const char *arg, void *data, unsigned sz)
+{
+	char lines[CONSYS_LINES][CONSYS_LINE_LEN];
+	char msg[80];
+	int count = 0, ok, i, stage = 2;
+
+	(void)data;
+	(void)sz;
+	while (arg && *arg == ' ')
+		arg++;
+	if (arg && *arg >= '1' && *arg <= '4')
+		stage = *arg - '0';
+
+	memset(lines, 0, sizeof(lines));
+	if (stage == 1)
+		ok = novalk_consys_probe(lines, CONSYS_LINES, &count);
+	else if (stage == 2)
+		ok = novalk_consys_stage2(lines, CONSYS_LINES, &count);
+	else if (stage == 3)
+		ok = novalk_consys_stage3(lines, CONSYS_LINES, &count);
+	else
+		ok = novalk_consys_stage4(lines, CONSYS_LINES, &count);
+
+	snprintf(msg, sizeof(msg), "CONSYS stage %d ok=%d lines=%d", stage, ok, count);
+	fastboot_info(msg);
+	for (i = 0; i < count && i < CONSYS_LINES; i++)
+		fastboot_info(lines[i]);
+	fastboot_okay(ok ? "ok" : "fail");
+}
 #endif
 
 void fastboot_oem_register(void)
@@ -694,6 +737,7 @@ void fastboot_oem_register(void)
 	fastboot_register("oem rtc-info", cmd_oem_rtc_info, TRUE, FALSE);
 	fastboot_register("oem backlight", cmd_oem_novalk_backlight, TRUE, FALSE);
 	fastboot_register("oem reboot-menu", cmd_oem_novalk_reboot_menu, TRUE, FALSE);
+#if NOVALK_DEBUG
 #ifdef MTK_TPD_SUPPORT
 	fastboot_register("oem touch-debug", cmd_oem_touch_debug, TRUE, FALSE);
 	fastboot_register("oem touch-cal", cmd_oem_touch_cal, TRUE, FALSE);
@@ -706,6 +750,10 @@ void fastboot_oem_register(void)
 	fastboot_register("oem touch-tcs", cmd_oem_touch_tcs, TRUE, FALSE);
 	fastboot_register("oem touch-para", cmd_oem_touch_para, TRUE, FALSE);
 #endif
+#endif
 	fastboot_register("oem lcm-info", cmd_oem_lcm_info, TRUE, FALSE);
+#if NOVALK_DEBUG
+	fastboot_register("oem consys", cmd_oem_consys, TRUE, FALSE);
 	fastboot_register("oem cat", cmd_oem_cat, TRUE, FALSE);
+#endif
 }

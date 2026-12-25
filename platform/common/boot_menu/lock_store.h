@@ -93,6 +93,8 @@ struct novalk_prefs {
 	u8  status_bar_offset;
 	u8  haptic_level;
 	s16 tz_offset_min;
+	u8  language;
+	u8  boot_slot;
 };
 
 void lockstore_get_prefs(struct novalk_prefs *out);

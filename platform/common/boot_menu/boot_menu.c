@@ -232,7 +232,7 @@ static void menu_draw_all(int select, int power_armed, int timeout_rem_ms, int t
 		struct nova_rect tr = { g_cards[0].x, g_timer_y, g_cards[0].w, 72 };
 
 		gfx_draw_glass_panel(&tr, 20, 145, 0);
-		snprintf(tb, sizeof(tb), "Auto-booting System in %ds", sec);
+		snprintf(tb, sizeof(tb), "%s %ds", nova_tr("Auto-booting System in"), sec);
 		gfx_draw_text_center(g_w / 2, tr.y + 12, 2, 0xFFFFFF, tb);
 		gfx_draw_progress(tr.x + 28, tr.y + 50, tr.w - 56, 10, pct,
 				  t->border, t->accent);
@@ -295,6 +295,7 @@ void boot_menu_select(void)
 
 	lockstore_init();
 	lockstore_get_prefs(&prefs);
+	gfx_set_language(prefs.language);
 	gfx_set_theme(prefs.theme_id);
 	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);
@@ -305,6 +306,7 @@ void boot_menu_select(void)
 	novalk_lock_gate(g_touch_ok);
 
 	lockstore_get_prefs(&prefs);
+	gfx_set_language(prefs.language);
 	gfx_set_theme(prefs.theme_id);
 	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);
@@ -389,6 +391,7 @@ void boot_menu_select(void)
 					}
 
 					lockstore_get_prefs(&prefs);
+					gfx_set_language(prefs.language);
 					gfx_set_theme(prefs.theme_id);
 					nova_haptic_set_enabled(prefs.haptics);
 					novalk_backlight_set_percent(prefs.brightness);

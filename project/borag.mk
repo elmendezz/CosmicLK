@@ -117,6 +117,9 @@ DEFINES += NO_POWER_OFF=y
 # On-screen touch diagnostics in the boot menu; set to 1 for bring-up.
 DEFINES += NOVALK_TOUCH_DIAG=0
 
+# Production hides Logs/Wi-Fi/INSPECT and OEM debug commands; set to 1 to expose.
+DEFINES += NOVALK_DEBUG=0
+
 # key
 MT6765_USE_FCHR_ENB_KEY = yes
 # Holding VOLUME DOWN at power-on enters fastboot (not factory mode).

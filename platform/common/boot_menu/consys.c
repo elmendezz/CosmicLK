@@ -313,15 +313,15 @@ struct obs {
 
 static u64 emi_base;		/* reserved once per boot */
 /*
- * The EMI address word of a patch header looks like 0xf0140011.  The kernel
- * adds up its three low bytes (so +0x11), but the layout of the block is
- * clearly built on 64 KB steps.  Which one the MCU expects is not visible in
- * the sources, so every run of stage 2 alternates between the two readings
- * and says which one it used.
+ * The EMI address word of a patch header looks like 0xf0140011.  The low
+ * byte is a flag, not an address bit; the MCU expects it cleared:
+ * MCU patch -> EMI+0x000000, Wi-Fi patch -> EMI+0x140000.
  */
-static int off_mode;		/* 0: aligned (0x140000)  1: raw (0x140011) */
 
-/* One patch image: strip the header, copy to its EMI offset. */
+/*
+ * One patch image: strip the header, copy to its EMI offset and put the
+ * 16-byte build stamp at its fixed EMI address.
+ */
 static int install_patch(struct report *r, const char *name, const u8 *img,
 			 const u8 *end, u32 buildtime_off)
 {
@@ -339,10 +339,11 @@ static int install_patch(struct report *r, const char *name, const u8 *img,
 
 	addr_word = img[24] | (img[25] << 8) | (img[26] << 16) |
 		    ((u32)img[27] << 24);
-	type = img[28] | (img[29] << 8) | (img[30] << 16) | ((u32)img[31] << 24);
+	type = ((u32)img[28] << 24) | ((u32)img[29] << 16) |
+	       ((u32)img[30] << 8) | img[31];
 
-	/* MCU view 0xf0xxxxxx: vendor driver always masks with 0x00ffffff */
-	off = addr_word & 0x00ffffff;
+	/* u4PatchAddr: low byte is a flag, bits 8..23 are the EMI offset */
+	off = addr_word & 0x00ffff00;
 	body = len - PATCH_HDR_SIZE;
 
 	if (off + body >= EMI_SIZE) {
@@ -419,11 +420,10 @@ static void xo_set(int n, u32 mode, u32 en)
  * One complete power-up / MCU start / power-down cycle.
  *   xo       0 = leave the clock buffers alone, else the PMIC buffer
  *            (1,2,3,4,6,7) that is forced on in software mode
- *   mode     patch offset reading, see off_mode
  * *v600 / *v16c receive the last MCU status words.  Returns 1 when the
  * MCU reached its ready id.
  */
-static int stage2_cycle(struct report *r, int xo, int mode, u32 *v600,
+static int stage2_cycle(struct report *r, int xo, u32 *v600,
 			u32 *v16c, struct obs *o, void (*hook)(void *), void *harg)
 {
 	u32 sv_mode = 0, sv_en = 0;
@@ -432,7 +432,6 @@ static int stage2_cycle(struct report *r, int xo, int mode, u32 *v600,
 	int ready = 0;
 	int i;
 
-	off_mode = mode;
 	*v600 = 0;
 	*v16c = 0;
 
@@ -533,7 +532,7 @@ static int stage2_cycle(struct report *r, int xo, int mode, u32 *v600,
 			}
 
 			/* stage 3: talk to the running MCU while it is up */
-			if (hook) {
+			if (hook && ready) {
 				mdelay(300);
 				hook(harg);
 			}
@@ -557,9 +556,8 @@ static int stage2_cycle(struct report *r, int xo, int mode, u32 *v600,
 }
 
 /*
- * Stage 2: two quick tries (patch offsets "aligned" and "raw"), then one
- * observation run that follows the MCU for about two seconds and prints how
- * its status word (+0x600) and program counter change with time.
+ * Stage 2: start the MCU, then if it did not report ready, follow its status
+ * word (+0x600) and program counter for about two seconds.
  */
 int novalk_consys_stage2(char (*lines)[LINE_MAX_CH], int max, int *count)
 {
@@ -569,7 +567,7 @@ int novalk_consys_stage2(char (*lines)[LINE_MAX_CH], int max, int *count)
 	u32 last600 = 0xffffffff, lastpc = 0xffffffff;
 	int ready = 0;
 	int shown = 0;
-	int m, i;
+	int i;
 
 	r.line = lines;
 	r.max = max;
@@ -589,7 +587,7 @@ int novalk_consys_stage2(char (*lines)[LINE_MAX_CH], int max, int *count)
 	}
 	say(&r, "EMI block %08x +4MB", (u32)emi_base);
 
-	for (m = 0; m < 2 && !ready; m++) {
+	{
 		struct report quiet = r;
 		char scratch[8][LINE_MAX_CH];
 
@@ -597,9 +595,9 @@ int novalk_consys_stage2(char (*lines)[LINE_MAX_CH], int max, int *count)
 		quiet.max = 8;
 		quiet.n = 0;
 
-		ready = stage2_cycle(&quiet, 0, m, &v600, &v16c, NULL, NULL, NULL);
-		say(&r, "try %s: 600=%04x 16c=%x%s", m ? "raw" : "aln",
-		    v600 & 0xffff, v16c & 0xffff, ready ? " READY" : "");
+		ready = stage2_cycle(&quiet, 0, &v600, &v16c, NULL, NULL, NULL);
+		say(&r, "try: 600=%04x 16c=%x%s", v600 & 0xffff, v16c & 0xffff,
+		    ready ? " READY" : "");
 	}
 
 	if (!ready) {
@@ -610,8 +608,7 @@ int novalk_consys_stage2(char (*lines)[LINE_MAX_CH], int max, int *count)
 		quiet.max = 8;
 		quiet.n = 0;
 
-		/* the raw reading wrote last, repeat the aligned one */
-		ready = stage2_cycle(&quiet, 0, 0, &v600, &v16c, &o, NULL, NULL);
+		ready = stage2_cycle(&quiet, 0, &v600, &v16c, &o, NULL, NULL);
 
 		say(&r, "observe %d samples (100 ms apart):", o.n);
 		for (i = 0; i < o.n && shown < 9; i++) {
@@ -638,10 +635,9 @@ int novalk_consys_stage2(char (*lines)[LINE_MAX_CH], int max, int *count)
 			if (k == j)
 				distinct++;
 		}
-		if (!ready && distinct >= 3) {
-			say(&r, "PC visited %d addresses: MCU RUNS", distinct);
-			ready = 1;
-		}
+		if (!ready && distinct >= 3)
+			say(&r, "PC visited %d addresses: MCU RUNS, not READY",
+			    distinct);
 	}
 
 	say(&r, ready ? "RESULT: MCU RUNNING" : "RESULT: MCU NOT READY");
@@ -876,7 +872,7 @@ int novalk_consys_stage3(char (*lines)[LINE_MAX_CH], int max, int *count)
 		quiet.max = 8;
 		quiet.n = 0;
 
-		(void)stage2_cycle(&quiet, 0, 0, &v600, &v16c, NULL,
+		(void)stage2_cycle(&quiet, 0, &v600, &v16c, NULL,
 				   stage3_probe, &a);
 	}
 
@@ -1000,7 +996,7 @@ int novalk_consys_stage4(char (*lines)[LINE_MAX_CH], int max, int *count)
 		quiet.max = 8;
 		quiet.n = 0;
 
-		(void)stage2_cycle(&quiet, 0, 1, &v600, &v16c, NULL,
+		(void)stage2_cycle(&quiet, 0, &v600, &v16c, NULL,
 				   stage4_probe, &a);
 	}
 

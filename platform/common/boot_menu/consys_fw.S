@@ -5,7 +5,7 @@
  *   soc1_0_ram_mcu_1_1_hdr.bin    105048 bytes  MCU code, patch type 4
  *   soc1_0_ram_wifi_1_1_hdr.bin   195580 bytes  Wi-Fi code, patch type 3
  *
- * Each file starts with a 32 byte header (build date, "ALPS", HW/SW
+ * Each file starts with a 48 byte header (build date, "ALPS", HW/SW
  * version 0x008a, EMI address word, patch type); the body follows.
  *
  * .incbin resolves relative to the build root, where the assembler runs.

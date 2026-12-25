@@ -461,6 +461,7 @@ void novalk_fastboot_ui_show(void)
 	mt65xx_backlight_on();
 	lockstore_init();
 	lockstore_get_prefs(&prefs);
+	gfx_set_language(prefs.language);
 	gfx_set_theme(prefs.theme_id);
 	nova_haptic_set_enabled(prefs.haptics);
 	novalk_backlight_set_percent(prefs.brightness);

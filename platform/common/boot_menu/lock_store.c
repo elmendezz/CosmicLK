@@ -84,6 +84,8 @@ static void prefs_set_defaults(struct novalk_prefs *p)
 	p->status_bar_offset = 0;
 	p->haptic_level = 80;
 	p->tz_offset_min = NOVALK_TZ_DEFAULT_MIN;
+	p->language = 0;
+	p->boot_slot = 2;
 }
 
 static void prefs_sanitize(struct novalk_prefs *p)
@@ -104,14 +106,18 @@ static void prefs_sanitize(struct novalk_prefs *p)
 	p->clock_12h = p->clock_12h ? 1 : 0;
 	if (p->status_bar_offset > 100)
 		p->status_bar_offset = 100;
-	if (p->haptic_level < 15)
-		p->haptic_level = 80;
 	if (p->haptic_level > 100)
 		p->haptic_level = 100;
+	if (p->haptic_level == 0)
+		p->haptics = 0;
 	if (p->tz_offset_min < NOVALK_TZ_MIN_MIN)
 		p->tz_offset_min = NOVALK_TZ_MIN_MIN;
 	if (p->tz_offset_min > NOVALK_TZ_MAX_MIN)
 		p->tz_offset_min = NOVALK_TZ_MAX_MIN;
+	if (p->language > 2)
+		p->language = 0;
+	if (p->boot_slot > 2)
+		p->boot_slot = 2;
 }
 
 static void prefs_pack_into(struct lock_rec *rec, const struct novalk_prefs *p)
@@ -134,6 +140,8 @@ static void prefs_unpack_from(const struct lock_rec *rec)
 			tmp.status_bar_offset = 0;
 			tmp.haptic_level = 80;
 			tmp.tz_offset_min = NOVALK_TZ_DEFAULT_MIN;
+			tmp.language = 0;
+			tmp.boot_slot = 2;
 		}
 		prefs_sanitize(&tmp);
 		cur_prefs = tmp;
