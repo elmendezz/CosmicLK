@@ -283,6 +283,11 @@ int novalk_consys_probe(char (*lines)[LINE_MAX_CH], int max, int *count)
 
 extern const u8 consys_patch_mcu[], consys_patch_mcu_end[];
 extern const u8 consys_patch_wifi[], consys_patch_wifi_end[];
+extern int zunzip(unsigned char *src, unsigned long *lenp, void *dst,
+		  int dstlen, int offset);
+
+#define PATCH_RAW_MAX	196608	/* largest raw patch image is 195580 B */
+static u8 patch_raw[PATCH_RAW_MAX];
 
 #define EMI_SIZE		0x400000
 #define EMI_ALIGN		0x1000000
@@ -325,11 +330,21 @@ static u64 emi_base;		/* reserved once per boot */
 static int install_patch(struct report *r, const char *name, const u8 *img,
 			 const u8 *end, u32 buildtime_off)
 {
-	u32 len = (u32)(end - img);
+	unsigned long rawlen = (unsigned long)(end - img);
+	u32 len;
 	u32 addr_word;
 	u32 type;
 	u32 off;
 	u32 body;
+
+	/* Patch blobs are stored raw-deflate compressed in the image. */
+	if (zunzip((unsigned char *)img, &rawlen, patch_raw,
+		   (int)sizeof(patch_raw), 0) || rawlen > sizeof(patch_raw)) {
+		say(r, "%s: inflate failed", name);
+		return -1;
+	}
+	img = patch_raw;
+	len = (u32)rawlen;
 
 	if (len <= PATCH_HDR_SIZE || img[16] != 'A' || img[17] != 'L' ||
 	    img[18] != 'P' || img[19] != 'S') {

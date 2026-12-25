@@ -25,6 +25,8 @@ extern char sn_buf[];
 extern int get_bat_volt(int times);
 extern unsigned get_unlocked_status(void);
 extern kal_bool pmic_chrdet_status(void);
+extern int zunzip(unsigned char *src, unsigned long *lenp, void *dst,
+		  int dstlen, int offset);
 
 #define FB_INFO_MAX	7
 #define FB_LOG_MAX	3
@@ -41,6 +43,9 @@ static int g_ui_shown;
 static int g_ui_usb;
 static int g_w, g_h;
 
+/* Inflated "fastboot oem cat" picture (RGB565), kept out of the image. */
+static unsigned short cat_pix[CAT_W * CAT_H];
+
 enum {
 	FB_XFER_IDLE = 0,
 	FB_XFER_ACTIVE,
@@ -56,6 +61,15 @@ static ulong g_xfer_last_paint;
 static unsigned g_xfer_final_ms;
 static unsigned g_xfer_final_speed10;
 static char g_xfer_msg[40];
+static u64 g_flash_plan_total;
+static int g_xfer_multipart;
+static int g_xfer_scale2;
+static char g_flash_part[40];
+static int g_xfer_total_parts;
+static int g_xfer_parts_done;
+static int g_xfer_downloading;
+static ulong g_xfer_job_t0;
+static u64 g_xfer_job_total;
 
 /* Last status-bar clock drawn by the periodic tick. */
 static char g_clock_text[16];
@@ -252,6 +266,209 @@ static void fb_log_add(const char *line)
 	}
 }
 
+static u64 fb_shown_bytes(u64 bytes)
+{
+	return g_xfer_scale2 ? bytes / 2ULL : bytes;
+}
+
+static void fb_fmt_eta(char *buf, int len, unsigned sec)
+{
+	if (sec >= 3600u)
+		snprintf(buf, len, "%u:%02u:%02u", sec / 3600u,
+			 (sec / 60u) % 60u, sec % 60u);
+	else
+		snprintf(buf, len, "%u:%02u", sec / 60u, sec % 60u);
+}
+
+static void fb_draw_parts(const struct nova_theme *t, const struct nova_rect *r)
+{
+	int total = g_xfer_total_parts;
+	int done = g_xfer_parts_done;
+	int bars = total > 32 ? 32 : total;
+	int gap = bars > 16 ? 3 : 4;
+	int x0 = r->x + 24;
+	int w = r->w - 48;
+	int y = r->y + 156;
+	int h = 10;
+	int segw, i;
+
+	if (total <= 0 || bars <= 0)
+		return;
+	if (done < 0)
+		done = 0;
+	if (done > total)
+		done = total;
+
+	segw = (w - (bars - 1) * gap) / bars;
+	if (segw < 2) {
+		gap = 1;
+		segw = (w - (bars - 1)) / bars;
+		if (segw < 1)
+			return;
+	}
+
+	for (i = 0; i < bars; i++) {
+		int p0 = (i * total) / bars;
+		int p1 = ((i + 1) * total) / bars;
+		u32 col;
+
+		if (p1 <= p0)
+			p1 = p0 + 1;
+		if (done >= p1)
+			col = t->ok;
+		else if (g_xfer_state == FB_XFER_ACTIVE &&
+			 done >= p0 && done < p1)
+			col = t->accent;
+		else
+			col = t->border_hi;
+		gfx_fill_rect(x0 + i * (segw + gap), y, segw, h, col);
+	}
+}
+
+static void fb_xfer_labels(const char **status, u32 *status_col, char *line,
+			   int line_len)
+{
+	const struct nova_theme *t = gfx_theme();
+	u64 shown_done, shown_total;
+	unsigned pct = 0;
+
+	shown_done = fb_shown_bytes(g_xfer_done);
+	shown_total = fb_shown_bytes(g_xfer_total);
+	if (g_xfer_total)
+		pct = (unsigned)((g_xfer_done * 100ULL) / g_xfer_total);
+	if (pct > 100u)
+		pct = 100u;
+
+	if (g_xfer_state == FB_XFER_ACTIVE) {
+		*status = (g_xfer_multipart && !g_xfer_downloading) ?
+			  "FLASHING" : "TRANSFERRING";
+		*status_col = t->accent;
+	} else if (g_xfer_state == FB_XFER_DONE) {
+		*status = g_xfer_multipart ? "FINISHED" : "COMPLETE";
+		*status_col = t->ok;
+	} else {
+		*status = "FAILED";
+		*status_col = t->danger;
+	}
+
+	if (g_xfer_state == FB_XFER_ACTIVE) {
+		char left[24], right[24];
+
+		if (g_xfer_multipart && !g_xfer_downloading &&
+		    g_xfer_total_parts > 0) {
+			int done = g_xfer_parts_done;
+			int total = g_xfer_total_parts;
+
+			if (done > total)
+				done = total;
+			snprintf(line, line_len,
+				 "Sparse %d/%d  Restantes: %d",
+				 done, total, total - done);
+		} else {
+			fb_fmt_mb(left, sizeof(left), shown_done);
+			fb_fmt_mb(right, sizeof(right), shown_total);
+			snprintf(line, line_len,
+				 "Transferring %s / %s (%u%%)",
+				 left, right, pct);
+		}
+	} else if (g_xfer_state == FB_XFER_DONE) {
+		char left[24];
+
+		fb_fmt_mb(left, sizeof(left), shown_done);
+		snprintf(line, line_len,
+			 g_xfer_multipart ? "All Finished - %s"
+					  : "Transfer complete %s", left);
+	} else {
+		char left[24], right[24];
+
+		fb_fmt_mb(left, sizeof(left), shown_done);
+		fb_fmt_mb(right, sizeof(right), shown_total);
+		snprintf(line, line_len,
+			 g_xfer_multipart ? "Flash failed %s / %s: %s"
+					  : "Failed %s / %s: %s",
+			 left, right, g_xfer_msg);
+	}
+}
+
+/* Dynamic progress area: safe to repaint at 90 Hz without redrawing the card. */
+static void fb_paint_xfer_body(void)
+{
+	const struct nova_theme *t = gfx_theme();
+	const struct nova_rect *r = &g_log_r;
+	char line[72], left[24], eta[16];
+	const char *status;
+	u32 status_col;
+	unsigned elapsed, speed10, pct = 0;
+	int show_eta = 0;
+
+	if (g_xfer_state == FB_XFER_ACTIVE) {
+		u64 shown_done = fb_shown_bytes(g_xfer_done);
+
+		elapsed = (unsigned)(get_timer(0) - g_xfer_t0);
+		speed10 = fb_calc_speed10(shown_done, elapsed);
+		if (g_xfer_downloading && g_xfer_done &&
+		    g_xfer_total > g_xfer_done) {
+			u64 eta_ms = (u64)elapsed *
+				     (g_xfer_total - g_xfer_done) /
+				     g_xfer_done;
+			unsigned eta_s = (unsigned)((eta_ms + 999ULL) / 1000ULL);
+
+			fb_fmt_eta(eta, sizeof(eta), eta_s);
+			show_eta = 1;
+		}
+	} else {
+		elapsed = g_xfer_final_ms;
+		speed10 = g_xfer_final_speed10;
+	}
+
+	if (g_xfer_total)
+		pct = (unsigned)((g_xfer_done * 100ULL) / g_xfer_total);
+	if (pct > 100u)
+		pct = 100u;
+
+	fb_xfer_labels(&status, &status_col, line, sizeof(line));
+	gfx_draw_text_clip(r->x + 24, r->y + 54, r->w - 48, 2,
+			   g_xfer_state == FB_XFER_FAILED ? t->danger : 0xFFFFFF,
+			   line);
+
+	gfx_draw_progress(r->x + 24, r->y + 82, r->w - 48, 16, (int)pct,
+			  t->border, status_col);
+
+	fb_fmt_time(left, sizeof(left), elapsed);
+	if (g_xfer_state == FB_XFER_ACTIVE) {
+		if (!g_xfer_downloading)
+			snprintf(line, sizeof(line),
+				 "Speed %u.%u MB/s  Time %s",
+				 speed10 / 10u, speed10 % 10u, left);
+		else if (show_eta)
+			snprintf(line, sizeof(line),
+				 "Speed %u.%u MB/s  Time %s  ETA %s",
+				 speed10 / 10u, speed10 % 10u, left, eta);
+		else
+			snprintf(line, sizeof(line),
+				 "Speed %u.%u MB/s  Time %s  ETA --:--",
+				 speed10 / 10u, speed10 % 10u, left);
+	} else {
+		snprintf(line, sizeof(line), "Speed %u.%u MB/s  Time %s",
+			 speed10 / 10u, speed10 % 10u, left);
+	}
+	gfx_draw_text_clip(r->x + 24, r->y + 108, r->w - 48, 2,
+			   t->text_dim, line);
+
+	if (g_xfer_multipart && g_xfer_total_parts > 0)
+		fb_draw_parts(t, r);
+}
+
+static void fb_paint_console_live(void)
+{
+	const struct nova_theme *t = gfx_theme();
+	const struct nova_rect *r = &g_log_r;
+
+	gfx_fill_vgrad(r->x + 14, r->y + 46, r->w - 28, 136,
+		       t->surface_hi, t->surface);
+	fb_paint_xfer_body();
+}
+
 static void fb_paint_console(void)
 {
 	const struct nova_theme *t = gfx_theme();
@@ -261,58 +478,43 @@ static void fb_paint_console(void)
 	fb_card_solid(r, 24, 0);
 	gfx_draw_text(r->x + 24, r->y + 18, 2, t->accent, "ACTIVITY CONSOLE");
 
+	if (g_xfer_state == FB_XFER_DONE && g_xfer_multipart &&
+	    g_xfer_total_parts > 0) {
+		char part_line[64], time_line[32], tbuf[20];
+		int done = g_xfer_parts_done;
+
+		if (done > g_xfer_total_parts)
+			done = g_xfer_total_parts;
+		gfx_draw_text_right(r->x + r->w - 24, r->y + 18, 2,
+				    t->ok, "FINISHED");
+		snprintf(part_line, sizeof(part_line), "%d/%d Sparse",
+			 done, g_xfer_total_parts);
+		gfx_draw_text(r->x + 24, r->y + 62, 2, 0xFFFFFF,
+			      part_line);
+		fb_fmt_time(tbuf, sizeof(tbuf), g_xfer_final_ms);
+		snprintf(time_line, sizeof(time_line), "Time: %s", tbuf);
+		gfx_draw_text_right(r->x + r->w - 24, r->y + 62, 2,
+				    t->text_dim, time_line);
+		if (g_flash_part[0])
+			snprintf(part_line, sizeof(part_line),
+				 "Flashed %s", g_flash_part);
+		else
+			snprintf(part_line, sizeof(part_line), "Flashed");
+		gfx_draw_text(r->x + 24, r->y + 104, 2, t->ok, part_line);
+		return;
+	}
+
 	if (g_xfer_state != FB_XFER_IDLE) {
-		char line[72], left[24], right[24];
+		char line[72];
 		const char *status;
 		u32 status_col;
-		unsigned elapsed, speed10, pct = 0;
 
-		if (g_xfer_state == FB_XFER_ACTIVE) {
-			elapsed = (unsigned)(get_timer(0) - g_xfer_t0);
-			speed10 = fb_calc_speed10(g_xfer_done, elapsed);
-			status = "TRANSFERRING";
-			status_col = t->accent;
-		} else {
-			elapsed = g_xfer_final_ms;
-			speed10 = g_xfer_final_speed10;
-			status = (g_xfer_state == FB_XFER_DONE) ? "COMPLETE" : "FAILED";
-			status_col = (g_xfer_state == FB_XFER_DONE) ? t->ok : t->danger;
-		}
-
-		if (g_xfer_total)
-			pct = (unsigned)((g_xfer_done * 100ULL) / g_xfer_total);
-		if (pct > 100u)
-			pct = 100u;
-
+		fb_xfer_labels(&status, &status_col, line, sizeof(line));
 		gfx_draw_text_right(r->x + r->w - 24, r->y + 18, 2,
 				    status_col, status);
-
-		if (g_xfer_state == FB_XFER_ACTIVE) {
-			fb_fmt_mb(left, sizeof(left), g_xfer_done);
-			fb_fmt_mb(right, sizeof(right), g_xfer_total);
-			snprintf(line, sizeof(line), "Transferring %s / %s (%u%%)",
-				 left, right, pct);
-		} else if (g_xfer_state == FB_XFER_DONE) {
-			fb_fmt_mb(left, sizeof(left), g_xfer_done);
-			snprintf(line, sizeof(line), "Transfer complete %s", left);
-		} else {
-			fb_fmt_mb(left, sizeof(left), g_xfer_done);
-			fb_fmt_mb(right, sizeof(right), g_xfer_total);
-			snprintf(line, sizeof(line), "Failed %s / %s: %s",
-				 left, right, g_xfer_msg);
-		}
-		gfx_draw_text_clip(r->x + 24, r->y + 54, r->w - 48, 2,
-				   g_xfer_state == FB_XFER_FAILED ? t->danger : 0xFFFFFF,
-				   line);
-
-		gfx_draw_progress(r->x + 24, r->y + 96, r->w - 48, 16, (int)pct,
-				  t->border, status_col);
-
-		fb_fmt_time(left, sizeof(left), elapsed);
-		snprintf(line, sizeof(line), "Speed %u.%u MB/s  Time %s",
-			 speed10 / 10u, speed10 % 10u, left);
-		gfx_draw_text_clip(r->x + 24, r->y + 124, r->w - 48, 2,
-				   t->text_dim, line);
+		gfx_fill_vgrad(r->x + 14, r->y + 46, r->w - 28, 136,
+			       t->surface_hi, t->surface);
+		fb_paint_xfer_body();
 		return;
 	}
 
@@ -447,12 +649,32 @@ static void fb_touch_start(void)
 
 void novalk_fastboot_ui_show(void)
 {
+#ifdef MTK_TPD_SUPPORT
+	/* Bring touch up before drawing the first frame. */
+	(void)tpd_init();
+#endif
+
 	const struct nova_theme *t;
 	struct novalk_prefs prefs;
 	int mx = 32, cw, y, i;
 	int bw, gap = 16;
 
 	g_xfer_state = FB_XFER_IDLE;
+	g_flash_plan_total = 0;
+	g_xfer_multipart = 0;
+	g_xfer_scale2 = 0;
+	g_xfer_downloading = 0;
+	g_xfer_total_parts = 0;
+	g_xfer_parts_done = 0;
+	g_xfer_done = 0;
+	g_xfer_total = 0;
+	g_xfer_t0 = 0;
+	g_xfer_job_t0 = 0;
+	g_xfer_job_total = 0;
+	g_xfer_final_ms = 0;
+	g_xfer_final_speed10 = 0;
+	g_xfer_msg[0] = '\0';
+	g_flash_part[0] = '\0';
 	g_clock_text_ok = 0;
 	g_clock_last_check = 0;
 	g_clock_paints = 0;
@@ -534,7 +756,7 @@ void novalk_fastboot_ui_show(void)
 	g_log_r.x = mx;
 	g_log_r.y = y;
 	g_log_r.w = cw;
-	g_log_r.h = 176;
+	g_log_r.h = 192;
 	fb_paint_console();
 	y += g_log_r.h + 26;
 
@@ -559,8 +781,13 @@ void novalk_fastboot_ui_show(void)
 void novalk_fastboot_ui_cat(void)
 {
 	int x0, y0, x, y;
+	unsigned long rawlen = sizeof(cat_pix_z);
 
 	if (!g_ui_shown)
+		return;
+
+	if (zunzip((unsigned char *)cat_pix_z, &rawlen, cat_pix,
+		   (int)sizeof(cat_pix), 0) || rawlen != sizeof(cat_pix))
 		return;
 
 	x0 = (g_w - CAT_W * 2) / 2;
@@ -611,9 +838,33 @@ void novalk_fastboot_ui_cmd(const char *cmd)
 	if (!cmd || !cmd[0])
 		return;
 
-	fb_log_add(cmd);
+	/* Queries must be able to observe (not wipe) the flash result/plan,
+	 * e.g. fastboot sends getvar:is-logical:<part> between resize and
+	 * the first download. */
+	if (!strncmp(cmd, "oem cosmic-info", 15) ||
+	    !strncmp(cmd, "oem novalk-info", 15) ||
+	    !strncmp(cmd, "oem rtc-info", 12) ||
+	    !strncmp(cmd, "getvar:", 7))
+		return;
 
+	if (g_ui_shown) {
+		if (g_xfer_state == FB_XFER_ACTIVE && g_xfer_multipart &&
+		    (!strncmp(cmd, "download:", 9) || !strncmp(cmd, "flash:", 6)))
+			return;
+		if (g_flash_plan_total) {
+			if (!strncmp(cmd, "download:", 9))
+				return;
+			g_flash_plan_total = 0;
+		}
+	}
+
+	fb_log_add(cmd);
 	g_xfer_state = FB_XFER_IDLE;
+	g_xfer_multipart = 0;
+	g_xfer_scale2 = 0;
+	g_xfer_downloading = 0;
+	g_xfer_total_parts = 0;
+	g_xfer_parts_done = 0;
 
 	if (!g_ui_shown)
 		return;
@@ -684,23 +935,100 @@ const char *novalk_fastboot_ui_clock_last(void)
 	return g_clock_text_ok ? g_clock_text : "-";
 }
 
+void novalk_fastboot_ui_flash_plan(u64 total, const char *name)
+{
+	if (!g_ui_shown || !total)
+		return;
+	g_flash_plan_total = total;
+	if (name)
+		snprintf(g_flash_part, sizeof(g_flash_part), "%s", name);
+	else
+		g_flash_part[0] = '\0';
+}
+
 void novalk_fastboot_ui_transfer_begin(u64 total)
 {
 	char mb[24], line[44];
+	u64 plan;
+	ulong now;
 
 	if (!g_ui_shown)
 		return;
 
+	now = get_timer(0);
+
+	/* Next download of the same split image: per-piece transfer screen. */
+	if (g_xfer_state == FB_XFER_ACTIVE && g_xfer_multipart) {
+		g_xfer_downloading = 1;
+		g_xfer_scale2 = 0;
+		g_xfer_done = 0;
+		g_xfer_total = total;
+		g_xfer_t0 = now;
+		g_xfer_last_paint = 0;
+		g_xfer_final_ms = 0;
+		g_xfer_final_speed10 = 0;
+		g_xfer_msg[0] = '\0';
+
+		fb_paint_console_live();
+		gfx_present();
+		g_xfer_paints++;
+		return;
+	}
+
+	if (g_flash_plan_total) {
+		plan = g_flash_plan_total;
+		g_flash_plan_total = 0;
+		g_xfer_multipart = 1;
+		g_xfer_scale2 = 0;
+		g_xfer_downloading = 1;
+		g_xfer_state = FB_XFER_ACTIVE;
+		g_xfer_done = 0;
+		g_xfer_total = total;
+		g_xfer_job_total = plan;
+		g_xfer_job_t0 = now;
+		g_xfer_total_parts = 1;
+		if (total && plan > total)
+			g_xfer_total_parts =
+				(int)((plan + total - 1ULL) / total);
+		if (g_xfer_total_parts < 1)
+			g_xfer_total_parts = 1;
+		if (g_xfer_total_parts > 999)
+			g_xfer_total_parts = 999;
+		g_xfer_parts_done = 0;
+		g_xfer_t0 = now;
+		g_xfer_last_paint = 0;
+		g_xfer_final_ms = 0;
+		g_xfer_final_speed10 = 0;
+		g_xfer_msg[0] = '\0';
+
+		fb_fmt_mb(mb, sizeof(mb), plan);
+		snprintf(line, sizeof(line), "Flashing %s", mb);
+		fb_log_add(line);
+		g_xfer_events++;
+
+		fb_paint_console();
+		gfx_present();
+		g_xfer_paints++;
+		return;
+	}
+
+	g_xfer_multipart = 0;
+	g_xfer_scale2 = 0;
+	g_xfer_downloading = 1;
+	g_xfer_total_parts = 0;
+	g_xfer_parts_done = 0;
 	g_xfer_state = FB_XFER_ACTIVE;
 	g_xfer_done = 0;
 	g_xfer_total = total;
-	g_xfer_t0 = get_timer(0);
+	g_xfer_t0 = now;
+	g_xfer_job_t0 = now;
+	g_xfer_job_total = total;
 	g_xfer_last_paint = 0;
 	g_xfer_final_ms = 0;
 	g_xfer_final_speed10 = 0;
 	g_xfer_msg[0] = '\0';
 
-	fb_fmt_mb(mb, sizeof(mb), total);
+	fb_fmt_mb(mb, sizeof(mb), fb_shown_bytes(total));
 	snprintf(line, sizeof(line), "Transferring %s", mb);
 	fb_log_add(line);
 	g_xfer_events++;
@@ -725,6 +1053,9 @@ void novalk_fastboot_ui_transfer_advance(u64 bytes)
 {
 	if (!g_ui_shown || g_xfer_state != FB_XFER_ACTIVE)
 		return;
+	/* During the piece write the sparse/end-of-transfer screen stays up. */
+	if (g_xfer_multipart && !g_xfer_downloading)
+		return;
 
 	if (bytes) {
 		g_xfer_done += bytes;
@@ -735,14 +1066,14 @@ void novalk_fastboot_ui_transfer_advance(u64 bytes)
 	if (!fb_xfer_can_paint())
 		return;
 
-	fb_paint_console();
+	fb_paint_console_live();
 	gfx_present();
 	g_xfer_paints++;
 }
 
 void novalk_fastboot_ui_transfer_update(u64 done, u64 total)
 {
-	if (!g_ui_shown || g_xfer_state != FB_XFER_ACTIVE)
+	if (!g_ui_shown || g_xfer_state != FB_XFER_ACTIVE || g_xfer_multipart)
 		return;
 
 	if (total)
@@ -754,6 +1085,49 @@ void novalk_fastboot_ui_transfer_update(u64 done, u64 total)
 	if (!fb_xfer_can_paint())
 		return;
 
+	fb_paint_console_live();
+	gfx_present();
+	g_xfer_paints++;
+}
+
+static void fb_finish_transfer(int ok, const char *msg)
+{
+	char mb[24], line[44];
+	ulong now, t0;
+	unsigned elapsed;
+	u64 shown_done;
+
+	if (g_xfer_multipart) {
+		t0 = g_xfer_job_t0;
+		shown_done = ok ? g_xfer_job_total : g_xfer_done;
+	} else {
+		if (ok)
+			g_xfer_done = g_xfer_total;
+		t0 = g_xfer_t0;
+		shown_done = g_xfer_done;
+	}
+
+	now = get_timer(0);
+	elapsed = (unsigned)(now - t0);
+	shown_done = fb_shown_bytes(shown_done);
+	g_xfer_final_ms = elapsed;
+	g_xfer_final_speed10 = fb_calc_speed10(shown_done, elapsed);
+	g_xfer_msg[0] = '\0';
+	if (msg && msg[0])
+		fb_copy_str(g_xfer_msg, (int)sizeof(g_xfer_msg),
+			    msg, (int)strlen(msg));
+	g_xfer_state = ok ? FB_XFER_DONE : FB_XFER_FAILED;
+
+	fb_fmt_mb(mb, sizeof(mb), shown_done);
+	if (g_xfer_multipart)
+		snprintf(line, sizeof(line),
+			 ok ? "All Finished %s" : "Flash failed %s", mb);
+	else
+		snprintf(line, sizeof(line),
+			 ok ? "Transfer complete %s" : "Transfer failed %s", mb);
+	fb_log_add(line);
+	g_xfer_events++;
+
 	fb_paint_console();
 	gfx_present();
 	g_xfer_paints++;
@@ -761,36 +1135,37 @@ void novalk_fastboot_ui_transfer_update(u64 done, u64 total)
 
 void novalk_fastboot_ui_transfer_end(int ok, const char *msg)
 {
-	char mb[24], line[44];
-	ulong now;
-	unsigned elapsed;
-
 	if (!g_ui_shown || g_xfer_state != FB_XFER_ACTIVE)
 		return;
-
-	if (ok)
+	if (g_xfer_multipart && ok) {
+		if (g_xfer_total_parts > 0 &&
+		    g_xfer_parts_done < g_xfer_total_parts)
+			g_xfer_parts_done++;
 		g_xfer_done = g_xfer_total;
+		g_xfer_downloading = 0;
+		fb_paint_console_live();
+		gfx_present();
+		g_xfer_paints++;
+		return;
+	}
+	fb_finish_transfer(ok, msg);
+}
 
-	now = get_timer(0);
-	elapsed = (unsigned)(now - g_xfer_t0);
-	g_xfer_final_ms = elapsed;
-	g_xfer_final_speed10 = fb_calc_speed10(g_xfer_done, elapsed);
-	g_xfer_msg[0] = '\0';
-	if (msg && msg[0])
-		fb_copy_str(g_xfer_msg, (int)sizeof(g_xfer_msg),
-			    msg, (int)strlen(msg));
-	g_xfer_state = ok ? FB_XFER_DONE : FB_XFER_FAILED;
+void novalk_fastboot_ui_flash_finish(void)
+{
+	if (!g_ui_shown || g_xfer_state != FB_XFER_ACTIVE ||
+	    !g_xfer_multipart)
+		return;
 
-	fb_fmt_mb(mb, sizeof(mb), g_xfer_done);
-	if (ok)
-		snprintf(line, sizeof(line), "Transfer complete %s", mb);
-	else
-		snprintf(line, sizeof(line), "Transfer failed %s", mb);
-	fb_log_add(line);
-	g_xfer_events++;
+	/* Pieces were counted when each download completed; this call runs
+	 * after the flash write of the piece, so the last one ends the job. */
+	if (g_xfer_total_parts && g_xfer_parts_done >= g_xfer_total_parts) {
+		fb_finish_transfer(1, "");
+		return;
+	}
 
-	fb_paint_console();
-	gfx_present_full();
+	fb_paint_console_live();
+	gfx_present();
 	g_xfer_paints++;
 }
 

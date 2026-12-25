@@ -118,7 +118,8 @@ DEFINES += NO_POWER_OFF=y
 DEFINES += NOVALK_TOUCH_DIAG=0
 
 # Production hides Logs/Wi-Fi/INSPECT and OEM debug commands; set to 1 to expose.
-DEFINES += NOVALK_DEBUG=0
+NOVALK_DEBUG ?= 0
+DEFINES += NOVALK_DEBUG=$(NOVALK_DEBUG)
 
 # key
 MT6765_USE_FCHR_ENB_KEY = yes

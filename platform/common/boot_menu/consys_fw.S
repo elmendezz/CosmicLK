@@ -20,11 +20,12 @@
 
 	.align 4
 consys_patch_mcu:
-	.incbin "platform/common/boot_menu/fw/soc1_0_ram_mcu_1_1_hdr.bin"
+	@ Raw-deflate compressed with zlib; inflated into patch_raw at run time.
+	.incbin "platform/common/boot_menu/fw/soc1_0_ram_mcu_1_1_hdr.bin.z"
 consys_patch_mcu_end:
 
 	.align 4
 consys_patch_wifi:
-	.incbin "platform/common/boot_menu/fw/soc1_0_ram_wifi_1_1_hdr.bin"
+	.incbin "platform/common/boot_menu/fw/soc1_0_ram_wifi_1_1_hdr.bin.z"
 consys_patch_wifi_end:
 	.align 4

@@ -275,12 +275,7 @@ void boot_menu_select(void)
 
 	dprintf(INFO, "\n[BOOTMENU] CosmicLK V1.1 boot menu\n");
 
-	mt_set_serial_num();
-
-#ifdef MTK_KPD_CTRL_SUPPORT
-	mtk_keypad_init();
-#endif
-
+	/* Touch is the first subsystem brought up for CosmicLK. */
 #ifdef MTK_TPD_SUPPORT
 	if (tpd_init() == 0) {
 		g_touch_ok = 1;
@@ -291,6 +286,12 @@ void boot_menu_select(void)
 	}
 #else
 	g_touch_ok = 0;
+#endif
+
+	mt_set_serial_num();
+
+#ifdef MTK_KPD_CTRL_SUPPORT
+	mtk_keypad_init();
 #endif
 
 	lockstore_init();

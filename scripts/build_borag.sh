@@ -14,7 +14,7 @@ export python=python2
 export PYTHON=python2
 
 echo "Building $PROJECT with $PREFIX ..."
-TOOLCHAIN_PREFIX="$PREFIX" make "$PROJECT" || {
+TOOLCHAIN_PREFIX="$PREFIX" make "$PROJECT" NOVALK_DEBUG="${NOVALK_DEBUG:-0}" || {
     echo "WARNING: make reported errors (signing step may fail without MTK keys)." >&2
 }
 

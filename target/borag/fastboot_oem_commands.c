@@ -51,23 +51,11 @@ static int fb_bat_pct(int mv)
 	return ((mv - 3400) * 100) / 900;
 }
 
-static u32 fb_ram_mb(void)
-{
-	u64 total = 0;
-	u32 i;
-
-	if (!g_boot_arg)
-		return 0;
-	for (i = 0; i < g_boot_arg->dram_rank_num && i < 4; i++)
-		total += g_boot_arg->dram_rank_size[i];
-	return (u32)(total >> 20);
-}
-
 static void cmd_oem_novalk_info(const char *arg, void *data, unsigned sz)
 {
 	char msg[60];
 	int mv = get_bat_volt(1);
-	u32 ram = fb_ram_mb();
+	u32 ram = nova_ram_total_mb();
 
 	(void)arg;
 	(void)data;
@@ -93,6 +81,7 @@ static void cmd_oem_novalk_info(const char *arg, void *data, unsigned sz)
 #endif
 	snprintf(msg, sizeof(msg), "Backlight: %d%%", novalk_backlight_get_percent());
 	fastboot_info(msg);
+
 	fastboot_okay("");
 }
 
@@ -631,7 +620,6 @@ static void cmd_oem_lcm_info(const char *arg, void *data, unsigned sz)
 	fastboot_okay("");
 }
 
-#if NOVALK_DEBUG
 static void cmd_oem_cat(const char *arg, void *data, unsigned sz)
 {
 	fastboot_info(" /\\_/\\");
@@ -640,7 +628,6 @@ static void cmd_oem_cat(const char *arg, void *data, unsigned sz)
 	novalk_fastboot_ui_cat();
 	fastboot_okay("");
 }
-#endif
 
 static void cmd_oem_novalk_backlight(const char *arg, void *data, unsigned sz)
 {
@@ -754,6 +741,6 @@ void fastboot_oem_register(void)
 	fastboot_register("oem lcm-info", cmd_oem_lcm_info, TRUE, FALSE);
 #if NOVALK_DEBUG
 	fastboot_register("oem consys", cmd_oem_consys, TRUE, FALSE);
-	fastboot_register("oem cat", cmd_oem_cat, TRUE, FALSE);
 #endif
+	fastboot_register("oem cat", cmd_oem_cat, TRUE, FALSE);
 }
