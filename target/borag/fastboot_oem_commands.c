@@ -620,6 +620,48 @@ static void cmd_oem_lcm_info(const char *arg, void *data, unsigned sz)
 	fastboot_okay("");
 }
 
+extern void borag_lcm_dj_bias_write(unsigned char reg, unsigned char val);
+extern void borag_lcm_dj_reinit(void);
+
+static void cmd_oem_lcm_bias(const char *arg, void *data, unsigned sz)
+{
+	char *end;
+	unsigned long reg, val;
+	char msg[64];
+
+	(void)data;
+	(void)sz;
+	while (arg && *arg == ' ')
+		arg++;
+	if (!arg || !*arg) {
+		fastboot_fail("usage: oem lcm-bias <reg> <val>");
+		return;
+	}
+	reg = strtoul(arg, &end, 0);
+	while (end && *end == ' ')
+		end++;
+	if (!end || !*end) {
+		fastboot_fail("usage: oem lcm-bias <reg> <val>");
+		return;
+	}
+	val = strtoul(end, NULL, 0);
+	borag_lcm_dj_bias_write((unsigned char)reg, (unsigned char)val);
+	snprintf(msg, sizeof(msg), "bias 0x%02x = 0x%02x",
+		 (unsigned)reg, (unsigned)val);
+	fastboot_info(msg);
+	fastboot_okay("");
+}
+
+static void cmd_oem_lcm_reinit(const char *arg, void *data, unsigned sz)
+{
+	(void)arg;
+	(void)data;
+	(void)sz;
+	borag_lcm_dj_reinit();
+	fastboot_info("lcm dj reinit done");
+	fastboot_okay("");
+}
+
 static void cmd_oem_cat(const char *arg, void *data, unsigned sz)
 {
 	fastboot_info(" /\\_/\\");
@@ -739,6 +781,8 @@ void fastboot_oem_register(void)
 #endif
 #endif
 	fastboot_register("oem lcm-info", cmd_oem_lcm_info, TRUE, FALSE);
+	fastboot_register("oem lcm-reinit", cmd_oem_lcm_reinit, TRUE, FALSE);
+	fastboot_register("oem lcm-bias", cmd_oem_lcm_bias, TRUE, FALSE);
 #if NOVALK_DEBUG
 	fastboot_register("oem consys", cmd_oem_consys, TRUE, FALSE);
 #endif

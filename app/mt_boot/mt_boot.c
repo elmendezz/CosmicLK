@@ -632,7 +632,7 @@ extern bool decompress_kernel(unsigned char *in, void *out, int inlen,
 static void nova_patch_kernel_esd(void *kernel)
 {
 	volatile u32 *img = (volatile u32 *)kernel;
-	const u32 off = 0x0088451cU;
+	const u32 off = 0x00803828U;
 	u32 image_size;
 
 	if (!kernel)
@@ -643,13 +643,43 @@ static void nova_patch_kernel_esd(void *kernel)
 	image_size = (u32)*(volatile u64 *)((u8 *)kernel + 0x10);
 	if (image_size < off + 8 || image_size > 0x04000000U)
 		return;
-	if (img[off / 4] != 0xa9bb7bfdU || img[(off + 4) / 4] != 0xf9000bf9U ||
-	    img[(off + 8) / 4] != 0xa9025ff8U || img[(off + 12) / 4] != 0xa90357f6U)
+	if (img[off / 4] != 0xa9bd7bfdU || img[(off + 4) / 4] != 0xa90157f6U ||
+	    img[(off + 8) / 4] != 0xa9024ff4U || img[(off + 12) / 4] != 0x910003fdU)
 		return;
 	img[off / 4] = 0x52800000U;      /* mov w0, #0 */
 	img[(off + 4) / 4] = 0xd65f03c0U; /* ret */
 	arch_clean_invalidate_cache_range((addr_t)((u8 *)kernel + off), 8);
 	dprintf(CRITICAL, "novalk: kernel ESD check disabled\n");
+}
+
+/* Display-test: force the kernel DJ LCM init to run ENP/ENN + bias writes
+ * (skip the !gesture_dubbleclick_en branch) and use the LK bias value
+ * 0x01=0x12 instead of 0x14.  Exact signature check, no-op otherwise.
+ */
+static void nova_patch_kernel_dj(void *kernel)
+{
+	volatile u32 *img = (volatile u32 *)kernel;
+	const u32 off_skip = 0x0076ea3cU;
+	const u32 off_bias = 0x0076eaa8U;
+	u32 image_size;
+
+	if (!kernel)
+		return;
+	if (img[0x38 / 4] != 0x644D5241U ||
+	    *(volatile u64 *)((u8 *)kernel + 0x08) != 0x00080000U)
+		return;
+	image_size = (u32)*(volatile u64 *)((u8 *)kernel + 0x10);
+	if (image_size < off_skip + 4 || image_size < off_bias + 4 ||
+	    image_size > 0x04000000U)
+		return;
+	if (img[off_skip / 4] != 0x35000528U ||
+	    img[off_bias / 4] != 0x52800281U)
+		return;
+	img[off_skip / 4] = 0xd503201fU;  /* nop: always run ENP/ENN + bias */
+	img[off_bias / 4] = 0x52800241U;  /* mov w1, #0x12 */
+	arch_clean_invalidate_cache_range((addr_t)((u8 *)kernel + off_skip), 4);
+	arch_clean_invalidate_cache_range((addr_t)((u8 *)kernel + off_bias), 4);
+	dprintf(CRITICAL, "novalk: kernel DJ init forced, bias 0x01=0x12\n");
 }
 
 #if defined(MTK_GOOGLE_TRUSTY_SUPPORT)
@@ -860,8 +890,10 @@ int boot_linux_fdt(void *kernel, unsigned *tags,
 
 			lockstore_init();
 			lockstore_get_prefs(&esd_prefs);
-			if (esd_prefs.esd_disable)
-				nova_patch_kernel_esd(kernel_target_addr);
+			/* display-test: force ESD worker patch regardless of prefs */
+			(void)esd_prefs;
+			nova_patch_kernel_esd(kernel_target_addr);
+			nova_patch_kernel_dj(kernel_target_addr);
 		}
 	} else {
 		pal_log_info("32 bits kernel\n");
