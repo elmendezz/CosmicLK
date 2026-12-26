@@ -1093,7 +1093,8 @@ static void nova_tz_picker(struct novalk_prefs *prefs, int touch_ok)
 static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 {
 	struct nova_input in;
-	struct nova_rect back_btn, lang_card, slot_card, lang_btn[3], slot_btn[2];
+	struct nova_rect back_btn, lang_card, slot_card, esd_card, esd_toggle;
+	struct nova_rect lang_btn[3], slot_btn[2];
 	const char *suf;
 	int W = gfx_width();
 	int x = 0, y = 0, touching, i;
@@ -1104,6 +1105,10 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 
 	lang_card.x = 24; lang_card.y = 210; lang_card.w = W - 48; lang_card.h = 330;
 	slot_card.x = 24; slot_card.y = 570; slot_card.w = W - 48; slot_card.h = 360;
+	esd_card.x = 24; esd_card.y = 960; esd_card.w = W - 48; esd_card.h = 190;
+	esd_toggle.x = esd_card.x + esd_card.w - 116;
+	esd_toggle.y = esd_card.y + 30;
+	esd_toggle.w = 90; esd_toggle.h = 48;
 	lw = (lang_card.w - 48 - 2 * gap) / 3;
 	sw = (slot_card.w - 48 - gap) / 2;
 	for (i = 0; i < 3; i++) {
@@ -1179,6 +1184,15 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 					     2, t->text_dim,
 					     "Changes persist across reboots");
 
+		gfx_draw_glass_panel(&esd_card, 26, 180, 0);
+		gfx_draw_text(esd_card.x + 26, esd_card.y + 22, 2, 0xFFFFFF, "ESD Check");
+		gfx_draw_text(esd_card.x + 26, esd_card.y + 58, 2, t->text_dim,
+			      "Fix panel flicker / black screen");
+		gfx_draw_text(esd_card.x + 26, esd_card.y + 130, 2, t->text_dim,
+			      "Reboot Android to apply");
+		gfx_draw_toggle(esd_toggle.x, esd_toggle.y, esd_toggle.w,
+				esd_toggle.h, prefs->esd_disable);
+
 		gfx_draw_text_center(W / 2, 1500, 2, t->text_dim,
 				     lockstore_writable() ?
 				     "Settings persist across reboots" :
@@ -1201,6 +1215,13 @@ static void nova_system_page(struct novalk_prefs *prefs, int touch_ok)
 
 			if (ev & NEV_TAP) {
 				int hit = 0;
+
+				if (nova_inside(&esd_card, x, y)) {
+					prefs->esd_disable = prefs->esd_disable ? 0 : 1;
+					lockstore_save_prefs(prefs);
+					nova_haptic_tick();
+					break;
+				}
 
 				for (i = 0; i < 3; i++) {
 					if (!nova_inside(&lang_btn[i], x, y))

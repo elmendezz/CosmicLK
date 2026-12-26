@@ -74,6 +74,7 @@
 #endif
 #include <mt_boot.h>
 #include <boot_menu.h>
+#include "../../platform/common/boot_menu/lock_store.h"
 #include <libfdt.h>
 #include <ufdt_overlay.h>       // for ufdt_install_blob(), ufdt_apply_overlay()
 #include <mt_rtc.h>             // for Check_RTC_Recovery_Mode()
@@ -621,6 +622,36 @@ void memcpy_u8(unsigned char *dest, unsigned char *src, unsigned int size)
 extern bool decompress_kernel(unsigned char *in, void *out, int inlen,
 			      int outlen);
 
+/* Disable the MTK panel ESD check worker in the decompressed kernel Image.
+ * On borag the panel sometimes stops answering DSI ESD reads; the kernel
+ * cuts panel power and leaves the screen black.  Match the exact prologue of
+ * primary_display_check_recovery_worker_kthread from
+ * 4.19.191-borag-cosmic-r2 and turn it into "return 0" so no ESD read or
+ * recovery happens.  No-op on any other kernel image.
+ */
+static void nova_patch_kernel_esd(void *kernel)
+{
+	volatile u32 *img = (volatile u32 *)kernel;
+	const u32 off = 0x0088451cU;
+	u32 image_size;
+
+	if (!kernel)
+		return;
+	if (img[0x38 / 4] != 0x644D5241U ||
+	    *(volatile u64 *)((u8 *)kernel + 0x08) != 0x00080000U)
+		return;
+	image_size = (u32)*(volatile u64 *)((u8 *)kernel + 0x10);
+	if (image_size < off + 8 || image_size > 0x04000000U)
+		return;
+	if (img[off / 4] != 0xa9bb7bfdU || img[(off + 4) / 4] != 0xf9000bf9U ||
+	    img[(off + 8) / 4] != 0xa9025ff8U || img[(off + 12) / 4] != 0xa90357f6U)
+		return;
+	img[off / 4] = 0x52800000U;      /* mov w0, #0 */
+	img[(off + 4) / 4] = 0xd65f03c0U; /* ret */
+	arch_clean_invalidate_cache_range((addr_t)((u8 *)kernel + off), 8);
+	dprintf(CRITICAL, "novalk: kernel ESD check disabled\n");
+}
+
 #if defined(MTK_GOOGLE_TRUSTY_SUPPORT)
 int trusty_dts_append(void *fdt)
 {
@@ -823,6 +854,14 @@ int boot_linux_fdt(void *kernel, unsigned *tags,
 				      (void *)kernel_target_addr, (int)zimage_size,
 				      (int)kernel_sz_mb)) {
 			panic("decompress kernel image fail!!!\n");
+		}
+		{
+			struct novalk_prefs esd_prefs;
+
+			lockstore_init();
+			lockstore_get_prefs(&esd_prefs);
+			if (esd_prefs.esd_disable)
+				nova_patch_kernel_esd(kernel_target_addr);
 		}
 	} else {
 		pal_log_info("32 bits kernel\n");

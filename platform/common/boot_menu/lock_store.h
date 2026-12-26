@@ -95,6 +95,7 @@ struct novalk_prefs {
 	s16 tz_offset_min;
 	u8  language;
 	u8  boot_slot;
+	u8  esd_disable;
 };
 
 void lockstore_get_prefs(struct novalk_prefs *out);

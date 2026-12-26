@@ -86,6 +86,7 @@ static void prefs_set_defaults(struct novalk_prefs *p)
 	p->tz_offset_min = NOVALK_TZ_DEFAULT_MIN;
 	p->language = 0;
 	p->boot_slot = 2;
+	p->esd_disable = 0;
 }
 
 static void prefs_sanitize(struct novalk_prefs *p)
@@ -118,6 +119,7 @@ static void prefs_sanitize(struct novalk_prefs *p)
 		p->language = 0;
 	if (p->boot_slot > 2)
 		p->boot_slot = 2;
+	p->esd_disable = p->esd_disable ? 1 : 0;
 }
 
 static void prefs_pack_into(struct lock_rec *rec, const struct novalk_prefs *p)
@@ -142,6 +144,7 @@ static void prefs_unpack_from(const struct lock_rec *rec)
 			tmp.tz_offset_min = NOVALK_TZ_DEFAULT_MIN;
 			tmp.language = 0;
 			tmp.boot_slot = 2;
+			tmp.esd_disable = 0;
 		}
 		prefs_sanitize(&tmp);
 		cur_prefs = tmp;
