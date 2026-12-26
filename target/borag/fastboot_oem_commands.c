@@ -716,6 +716,33 @@ static void cmd_oem_consys(const char *arg, void *data, unsigned sz)
 }
 #endif
 
+static void cmd_oem_help(const char *arg, void *data, unsigned sz)
+{
+	(void)arg;
+	(void)data;
+	(void)sz;
+
+	fastboot_info("CosmicLK OEM commands:");
+	fastboot_info("  oem cosmic-info | novalk-info");
+	fastboot_info("  oem battery");
+	fastboot_info("  oem rtc-info");
+	fastboot_info("  oem backlight [1-100]");
+	fastboot_info("  oem reboot-menu");
+	fastboot_info("  oem lcm-info");
+#if NOVALK_DEBUG
+#ifdef MTK_TPD_SUPPORT
+	fastboot_info("  oem touch-debug | touch-cal | dtbo-touch");
+	fastboot_info("  oem touch-wizard | touch-range | touch-range-ui");
+	fastboot_info("  oem touch-live:live | touch-dump | touch-tcs");
+	fastboot_info("  oem touch-para [fwload|r|w|cmd ...]");
+#endif
+	fastboot_info("  oem consys [1-4]");
+#endif
+	fastboot_info("  oem cat");
+	fastboot_info("  oem help");
+	fastboot_okay("");
+}
+
 void fastboot_oem_register(void)
 {
 	fastboot_register("oem cosmic-info", cmd_oem_novalk_info, TRUE, FALSE);
@@ -743,4 +770,5 @@ void fastboot_oem_register(void)
 	fastboot_register("oem consys", cmd_oem_consys, TRUE, FALSE);
 #endif
 	fastboot_register("oem cat", cmd_oem_cat, TRUE, FALSE);
+	fastboot_register("oem help", cmd_oem_help, TRUE, FALSE);
 }
