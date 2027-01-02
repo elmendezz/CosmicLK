@@ -56,6 +56,7 @@
 #include <mt_partition.h>
 #endif
 #include <platform/mt_disp_drv.h>
+#include <platform/primary_display.h>
 #ifdef MTK_PARTITION_COMMON
 #include <env.h>
 #else
@@ -1906,6 +1907,13 @@ int boot_linux_from_storage(void)
 
 	/* pass related root of trust info via SMC call */
 	send_root_of_trust_info();
+
+	/* Suspend the display before jumping to the kernel: leaving the
+	 * CosmicLK menu's DSI/DSI-PHY state live makes the kernel inherit it
+	 * and cap presents at ~30 fps (stock LK presents at 90 fps). A clean
+	 * suspend forces the kernel to cold-init panel+DSI with its timings. */
+	primary_display_suspend();
+
 	set_boot_phase(BOOT_PHASE_KERNEL);
 
 	boot_linux((void *)kernel_target_addr,

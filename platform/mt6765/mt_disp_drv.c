@@ -546,7 +546,12 @@ UINT32 mt_disp_get_lcd_time(void)
 	static unsigned int fps = 0;
 
 	if (!fps) {
-		fps = primary_display_get_vsync_interval();
+		/* Prefer the programmed panel rate: the IRQ measure fails on
+		 * the direct-fb menu path (RDMA0DONE never delivered there)
+		 * and falls back to 6000, misinforming the kernel's videolfb. */
+		fps = primary_display_get_programmed_refresh_centi();
+		if (!fps)
+			fps = primary_display_get_vsync_interval();
 
 		dprintf(CRITICAL, "%s, fps=%d\n", __func__, fps);
 
