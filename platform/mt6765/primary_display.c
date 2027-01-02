@@ -1129,6 +1129,9 @@ int primary_display_get_vsync_interval(void)
 	else
 		return (6000);
 fail:
+	/* Measurement failed, but the panel is still connected: don't poison
+	 * is_connected for later callers (incl. the kernel videolfb blob). */
+	pgc->plcm->is_connected = true;
 	DISPERR("wait event fail\n");
 	return 0;
 }
