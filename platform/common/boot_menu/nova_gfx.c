@@ -12,6 +12,7 @@
 
 extern int get_bat_volt(int times);
 extern int primary_display_get_vsync_interval(void);
+extern int primary_display_get_programmed_refresh_centi(void);
 extern kal_bool pmic_chrdet_status(void);
 
 static const struct nova_theme g_themes[NOVALK_THEME_COUNT] = {
@@ -330,7 +331,9 @@ u32 gfx_frame_period_ms(void)
 	int fps_centi;
 
 	if (!g_fperiod_us) {
-		fps_centi = primary_display_get_vsync_interval();
+		fps_centi = primary_display_get_programmed_refresh_centi();
+		if (fps_centi < 5000 || fps_centi > 20000)
+			fps_centi = primary_display_get_vsync_interval();
 		if (fps_centi >= 5000 && fps_centi <= 20000)
 			g_fperiod_us = (u32)(100000000 / fps_centi);
 		else
