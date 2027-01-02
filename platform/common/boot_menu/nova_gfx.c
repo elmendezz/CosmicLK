@@ -330,7 +330,9 @@ u32 gfx_frame_period_ms(void)
 	int fps_centi;
 
 	if (!g_fperiod_us) {
-		fps_centi = primary_display_get_vsync_interval();
+		fps_centi = primary_display_get_programmed_refresh_centi();
+		if (fps_centi < 5000 || fps_centi > 20000)
+			fps_centi = primary_display_get_vsync_interval();
 		if (fps_centi >= 5000 && fps_centi <= 20000)
 			g_fperiod_us = (u32)(100000000 / fps_centi);
 		else
